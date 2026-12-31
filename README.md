@@ -1,82 +1,168 @@
-# Lab 06 · Lưu trữ Key-Value dùng cơ chế Quorum
+# BÀI TẬP 06 – QUORUM-BASED KEY-VALUE STORE (VOTING RULES)
 
-| Thông tin | Nội dung |
+## 1. Thông tin chung
+
+| Mục | Thông tin |
 |---|---|
-| Trường | Học viện Công nghệ Bưu chính Viễn thông - Phân viện Thành phố Hồ Chí Minh |
+| Trường | Học viện Công nghệ Bưu chính Viễn thông – Phân viện Thành phố Hồ Chí Minh |
 | Khoa | Công nghệ Thông tin 2 |
-| Học phần | INT1405 Hệ thống Phân tán |
-| Nhóm học phần | Nhóm 2 |
-| Sinh viên | Trần Ngọc Tiến |
-| MSSV | N23DCCN062 |
+| Học phần | INT1405 – Hệ thống Phân tán (Nhóm 2) |
+| Giảng viên hướng dẫn | Lê Hà Thanh |
+| Họ và tên | Trần Ngọc Tiến |
+| Mã sinh viên | N23DCCN062 |
 | Lớp | D23CQCNPM01-N |
-| Email | n23dccn062@student.ptithcm.edu.vn |
-| Giảng viên | Lê Hà Thanh |
+| Email trường | n23dccn062@student.ptithcm.edu.vn |
 
-## 1. Đề bài chương 6
+## 2. Mô tả bài tập
 
-Lecture 06, slide 37–38 (*Quorum-Based Key-Value Store — Voting Rules*). Cài đặt chương trình kiểm tra và mô phỏng hệ thống lưu trữ Key-Value có N bản sao (mặc định N = 5) dựa trên hai bất đẳng thức bỏ phiếu của Gifford:
+### Đề bài gốc
 
-1. `NR + NW > N` để tập đọc và tập ghi luôn giao nhau ít nhất một bản sao đang giữ phiên bản mới nhất.
-2. `NW > N / 2` để hai thao tác ghi khác nhau không thể chạy trên hai tập tách rời, tránh ghi phân nhánh (*split-brain*).
-3. Thử nghiệm các cấu hình thiên về đọc, cân bằng, thiên về ghi, trường hợp cấu hình sai và tình huống các replica gặp sự cố.
+> Lecture 06, slide 37–38, *Quorum-Based Key-Value Store (Voting Rules)*
+>
+> Architecture & Core Technical Task:
+> Implement and validate Gifford's quorum inequalities (`NR + NW > N` and `NW > N/2`) across simulated read/write configs.
+>
+> Key Deliverables:
+> - Quorum validator script.
+> - Read-heavy vs. balanced test cases.
+> - Console trace.
+>
+> 1. Cài đặt bộ kiểm chứng hai bất đẳng thức bỏ phiếu của Gifford trên `N` bản sao (`NR + NW > N` và `NW > N/2`).
+> 2. Thử nghiệm các cấu hình thiên về đọc (*Read-Heavy*), cân bằng (*Balanced*), thiên về ghi (*Write-Heavy*) và kịch bản chịu lỗi khi các node gặp sự cố (*crash-tolerance*).
 
-## 2. Cài đặt và chạy thử
+### Diễn giải và mục tiêu
 
-Cài [Python 3.10 trở lên](https://www.python.org/downloads/). Chương trình dùng thư viện chuẩn của Python.
+Trong hệ thống lưu trữ nhân bản có `N` bản sao (mặc định `N = 5`: `R0..R4`), thay vì ép mọi thao tác ghi phải cập nhật toàn bộ `N` máy chủ, giao thức bỏ phiếu quorum của Gifford chỉ yêu cầu đạt đủ chữ ký từ `NW` bản sao khi ghi và hỏi `NR` bản sao khi đọc. Mục tiêu của bài thực hành là kiểm chứng hai bất đẳng thức giúp đảm bảo đọc luôn thấy phiên bản mới nhất, không bị ghi tách đôi, đồng thời quan sát sự đánh đổi trực tiếp giữa tốc độ đọc/ghi với ngưỡng chịu lỗi khi node sập.
+
+## 3. Cơ sở lý thuyết
+
+| Khái niệm | Ý nghĩa trong bài |
+|---|---|
+| Read-Write Overlap (`NR + NW > N`) | Bất kỳ tập đọc kích thước `NR` và tập ghi kích thước `NW` nào cũng giao nhau ít nhất `NR + NW - N >= 1` bản sao đang giữ giá trị mới nhất. |
+| Write-Write Overlap (`NW > N/2`) | Hai tập ghi bất kỳ đều giao nhau ít nhất `2 * NW - N >= 1` bản sao, đảm bảo số phiên bản tăng tuần tự và ngăn ghi phân nhánh (*split-brain*). |
+| Versioned Reads & Writes | Mỗi giá trị lưu kèm số nguyên `version`; lệnh `PUT` đọc `max(version)` trong tập `NW` rồi ghi `version + 1`; lệnh `GET` chọn giá trị có `version` cao nhất trong tập `NR`. |
+| Crash-Tolerance Bounds | Hệ thống chịu được tối đa `N - NR` bản sao hỏng khi đọc và `N - NW` bản sao hỏng khi ghi. |
+| Stale Read Anomaly | Nếu vi phạm `NR + NW > N`, tập đọc và tập ghi có thể tách rời hoàn toàn, khiến client đọc nhầm dữ liệu phiên bản cũ. |
+
+## 4. Thiết kế kiến trúc hệ thống
+
+### Sơ đồ kiến trúc
+
+```mermaid
+flowchart LR
+    C[Client] -->|validate_quorum| V{NR + NW > N<br/>và NW > N/2?}
+    V -->|Không hợp lệ| ERR[QuorumError]
+    V -->|Hợp lệ| KV[QuorumKVStore]
+    KV -->|PUT: chọn NW replica| WQ[R0, R1, R2]
+    KV -->|GET: chọn NR replica| RQ[R2, R3, R4]
+    WQ -.->|Giao tại R2 giữ version mới nhất| RQ
+```
+
+### Trình tự ghi và đọc khi 2 bản sao gặp sự cố (`N=5, NR=3, NW=3`)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant WQ as Write Quorum (R0, R1, R2)
+    participant RQ as Read Quorum (R2, R3, R4)
+    C->>WQ: PUT balance=250
+    WQ-->>C: Ghi v2 lên R0, R1, R2
+    Note over WQ: R0 và R1 gặp sự cố (crash)
+    C->>RQ: GET balance
+    RQ-->>C: R2 trả v2=250, R3/R4 trả v0 -> Chọn 250 (v2)
+```
+
+| Thành phần | Mã nguồn | Trách nhiệm |
+|---|---|---|
+| Kiểm tra bất đẳng thức | `quorum_kv.py` (`validate_quorum`, `QuorumValidationResult`) | Kiểm tra biên `1 <= NR, NW <= N`, đánh giá Rule 1 & Rule 2, tính `rw_overlap_min`, `ww_overlap_min`, `max_read_failures` và `max_write_failures`. |
+| Bản sao lưu trữ | `ReplicaNode` | Lưu bản ghi có phiên bản (`VersionedValue`), hỗ trợ `crash()` và `recover()` để mô phỏng mất kết nối và khôi phục node. |
+| Kho Key-Value Quorum | `QuorumKVStore` | Chọn tập `NW`/`NR` bản sao còn sống, thực thi `put()`/`get()`, cảnh báo `[STALE!]` khi chạy ở chế độ `strict=False`. |
+| Minh họa và kiểm thử | `demo.py`, `test_lab06.py` | Chạy 4 kịch bản so sánh cấu hình và 9 unit test kiểm tra mọi trường hợp biên. |
+
+## 5. Phân tích các cấu hình và đánh đổi (`N = 5`)
+
+| Cấu hình | NR | NW | Giao R–W tối thiểu | Giao W–W tối thiểu | Chịu lỗi đọc | Chịu lỗi ghi | Đánh đổi thực tế |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Read-Heavy (Fast Reads) | 1 | 5 | 1 | 5 | 4 | 0 | Đọc cực nhanh (1 node) và chịu được 4 node sập khi đọc, nhưng chỉ 1 node sập là không thể ghi. |
+| Balanced Majority | 3 | 3 | 1 | 1 | 2 | 2 | Cân bằng chi phí đọc/ghi và chịu tối đa 2 node sập đồng thời cho cả hai chiều. |
+| Write-Heavy (Min NW) | 5 | 3 | 3 | 1 | 0 | 2 | Đạt ngưỡng `NW` nhỏ nhất thỏa `NW > 2.5`, chịu 2 node sập khi ghi nhưng đọc phải đủ 5 node. |
+| INVALID `(5, 2, 2)` | 2 | 2 | 0 | 0 | — | — | Vi phạm cả hai quy tắc: có thể ghi `v2` vào `{R0, R1}` và đọc ra `v1` cũ ở `{R2, R3}`. |
+| INVALID `(5, 4, 2)` | 4 | 2 | 1 | 0 | — | — | Thỏa `4 + 2 > 5` nhưng vi phạm `NW = 2 <= 2.5`, dễ xảy ra hai thao tác ghi xung đột song song. |
+
+## 6. Công nghệ sử dụng
+
+- **Python 3.10+ (thư viện chuẩn):** `dataclasses`, `unittest`.
+- **GitHub Actions:** Kiểm thử tự động trên macOS qua `.github/workflows/macos.yml`.
+
+## 7. Cấu trúc thư mục
+
+```text
+INT1405-Lab06/
+├── quorum_kv.py             # validate_quorum, ReplicaNode và QuorumKVStore
+├── demo.py                  # Chạy 4 kịch bản validator và read/write/crash
+├── test_lab06.py            # 9 kiểm thử bất đẳng thức và chịu lỗi
+├── results/
+│   ├── demo_trace.txt       # Nhật ký đầu ra của demo.py
+│   └── unit_tests.txt       # Nhật ký chạy 9 kiểm thử
+├── screenshots/             # 3 ảnh chụp màn hình nền đen chữ trắng
+├── .github/workflows/macos.yml
+└── README.md
+```
+
+## 8. Hướng dẫn cài đặt
+
+Cài đặt [Python 3.10 trở lên](https://www.python.org/downloads/). Chương trình chỉ dùng thư viện chuẩn nên không cần cài gói ngoài.
 
 ```sh
 git clone https://github.com/n23dccn062-ngoctien/INT1405-Lab06.git
 cd INT1405-Lab06
 ```
 
+## 9. Hướng dẫn chạy chương trình
+
 | Mục đích | Windows | macOS và Linux |
 |---|---|---|
-| Chạy mô phỏng | `py demo.py` | `python3 demo.py` |
+| Chạy toàn bộ mô phỏng | `py demo.py` | `python3 demo.py` |
 | Chạy kiểm thử | `py -m unittest -v` | `python3 -m unittest -v` |
 
-## 3. Cách em thiết kế bộ kiểm tra và kho lưu trữ
+## 10. Kết quả thực nghiệm
 
-```mermaid
-flowchart LR
-    C[Client] -->|Kiểm tra cấu hình| V{NR + NW > N<br/>và NW > N/2?}
-    V -->|Sai| ERR[Báo QuorumError]
-    V -->|Đúng| KV[QuorumKVStore]
-    KV -->|Ghi trên NW bản sao| WQ[R0, R1, R2]
-    KV -->|Đọc trên NR bản sao| RQ[R2, R3, R4]
-    WQ -.->|Giao tại R2 giữ version mới nhất| RQ
-```
+### Kiểm tra bất đẳng thức Gifford
 
-Trong [quorum_kv.py](quorum_kv.py), hàm `validate_quorum(n, nr, nw)` kiểm tra cả hai điều kiện của Gifford rồi trả về số bản sao giao nhau tối thiểu cùng giới hạn chịu lỗi đọc (`N - NR`) và lỗi ghi (`N - NW`).
-
-Lớp `QuorumKVStore` quản lý danh sách các `ReplicaNode` (`R0` đến `R4`). Mỗi lần `put`, hệ thống đọc phiên bản lớn nhất hiện có trong `NW` bản sao đang hoạt động rồi ghi phiên bản kế tiếp (`version + 1`) lên đủ `NW` node đó. Khi `get`, hệ thống hỏi `NR` node và chọn giá trị có số phiên bản cao nhất. Ở chế độ `strict=True`, cấu hình không hợp lệ bị chặn ngay lúc khởi tạo; chế độ `strict=False` cho phép chạy thử cấu hình sai để quan sát lỗi đọc dữ liệu cũ.
-
-## 4. Đánh đổi giữa các cấu hình với N = 5
-
-| Cấu hình | NR | NW | Chịu lỗi đọc | Chịu lỗi ghi | Nhận xét thực tế |
-|---|---:|---:|---:|---:|---|
-| Thiên về đọc | 1 | 5 | 4 | 0 | Đọc chỉ cần hỏi 1 bản sao nên rất nhanh, nhưng chỉ cần 1 node tắt là không thể ghi mới. |
-| Đa số cân bằng | 3 | 3 | 2 | 2 | Chịu được tối đa 2 bản sao ngừng hoạt động mà cả đọc lẫn ghi vẫn chạy bình thường. |
-| Thiên về ghi | 5 | 3 | 0 | 2 | Vẫn ghi được khi mất 2 node, đổi lại lúc đọc phải hỏi đủ cả 5 node. |
-| Cấu hình sai | 2 | 2 | — | — | `2 + 2 <= 5` và `2 <= 2.5` nên tập đọc và tập ghi có thể không giao nhau, dễ đọc nhầm dữ liệu cũ. |
-
-Qua các lần thử, em thấy chọn `NR` và `NW` là bài toán đánh đổi trực tiếp giữa tốc độ/khả năng chịu lỗi của thao tác đọc với thao tác ghi; tăng khả năng chịu lỗi cho chiều này sẽ làm hẹp ngưỡng chịu lỗi ở chiều còn lại nếu tổng `N` không đổi.
-
-## 5. Kết quả chạy thử
-
-Chạy [demo.py](demo.py) cho thấy đủ 4 kịch bản (log đầy đủ ở [demo_trace.txt](results/demo_trace.txt)):
-
-1. Hàm kiểm tra phân biệt đúng 3 cấu hình hợp lệ `(1,5)`, `(3,3)`, `(5,3)` và 2 cấu hình vi phạm `(2,2)`, `(4,2)`.
+`validate_quorum` đánh giá 5 cấu hình trên `N = 5`, chỉ rõ cấu hình nào đạt, cấu hình nào vi phạm Rule 1 hoặc Rule 2 cùng ngưỡng chịu lỗi tương ứng.
 
 ![Kiểm tra bất đẳng thức Gifford](screenshots/01_quorum_validation.png)
 
-2. Ở cấu hình `(5, 1, 5)`, sau khi tắt `R0` thì `GET` từ `R1` vẫn trả về `'v1-init'`, còn `PUT` bị từ chối vì thiếu `5/5` node. Với `(5, 3, 3)`, em ghi `250 (v2)` vào `R0, R1, R2`, tắt cả `R0` và `R1`, client đọc từ `R2, R3, R4` vẫn nhận đúng `250 (v2)` nhờ giao điểm tại `R2`; khi tắt thêm `R2`, thao tác đọc bị chặn đúng theo ngưỡng chịu lỗi. Cuối cùng với `(5, 2, 2)` chạy `strict=False`, bản ghi mới ghi lên `R0, R1` khiến khi đọc từ `R2, R3` hệ thống trả về dữ liệu cũ `'old-v1' (v1)`.
+### Thử nghiệm Read-Heavy, Balanced Majority, Write-Heavy và cấu hình sai
 
-![Kết quả các kịch bản quorum](screenshots/02_quorum_scenarios.png)
+- **Read-Heavy `(5, 1, 5)`:** Ghi `'v1-init'` lên cả 5 node. Sau khi tắt `R0`, lệnh `GET` từ một node `[R1]` vẫn thành công, trong khi `PUT` bị từ chối với lỗi `need 5 alive replicas, only 4/5 available`.
+- **Balanced Majority `(5, 3, 3)`:** Ghi `balance=250 (v2)` vào `['R0', 'R1', 'R2']`, tắt `R0` và `R1`. Lệnh `GET` trên `['R2', 'R3', 'R4']` nhận được `('R2', 2, 250)`, chọn đúng `250 (v2)`. Khi tắt thêm `R2` (còn 2/5 node), hệ thống từ chối đọc vì vượt quá ngưỡng chịu lỗi `N - NR = 2`.
+- **Write-Heavy `(5, 5, 3)` vs. Invalid `(5, 2, 2)`:** Tắt `R3, R4`, Write-Heavy vẫn ghi được `tx='commit-2' (v2)`. Chế độ `strict=True` chặn cấu hình `(5, 2, 2)`; khi bật `strict=False`, ghi `'new-v2'` vào `['R0', 'R1']` rồi đọc ở `['R2', 'R3']` trả về `'old-v1' (v1) [STALE! latest is v2='new-v2']`.
 
-## 6. Kiểm thử và phạm vi mô phỏng
+![Kết quả mô phỏng các kịch bản Quorum](screenshots/02_quorum_scenarios.png)
 
-Em viết [9 kiểm thử](test_lab06.py) kiểm tra các điều kiện biên (kể cả khi `N` chẵn như `N = 4, NW = 2`), chặn cấu hình sai, crash/recover luân phiên trên từng bản sao và tái hiện lỗi đọc dữ liệu cũ ở cấu hình `(5, 2, 2)`. Toàn bộ đều đạt trên Windows ([unit_tests.txt](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)).
+### Kết quả unittest
 
 ![Kết quả kiểm thử](screenshots/03_unit_tests.png)
 
-Các bản sao hiện được mô phỏng bằng đối tượng trong bộ nhớ nên không có bước đồng bộ nền giữa các lần ghi và dữ liệu sẽ mất khi chương trình kết thúc.
+## 11. Kiểm thử và xử lý ngoại lệ
+
+Bộ [9 kiểm thử](test_lab06.py) đạt 100% trong `0.001s` ([log kiểm thử](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)):
+
+| Mã | Nội dung kiểm thử | Mong đợi | Trạng thái |
+|---|---|---|---|
+| TC01 | Các cấu hình hợp lệ `(1,5)`, `(3,3)`, `(5,3)`, `(2,4)` với `N=5` | `valid=True`, cả Rule 1 và Rule 2 đều đạt | Đạt |
+| TC02 | Cấu hình sai `(5,2,2)`, `(5,4,2)` và biên `N` chẵn `(4,3,2)` | `valid=False`, chỉ đúng quy tắc bị vi phạm | Đạt |
+| TC03 | Tham số ngoài biên (`N=0`, `NR=0`, `NR>N`, `NW=0`, `NW>N`) | Ném `ValueError` | Đạt |
+| TC04 | Khởi tạo `QuorumKVStore(5, 2, 2, strict=True)` | Ném `QuorumError` | Đạt |
+| TC05 | Read-Heavy `(5,1,5)`: tắt 4 node đọc vẫn chạy, tắt 1 node ghi báo lỗi | Đọc trả `('v1', 1)`, ghi ném `QuorumUnavailableError` | Đạt |
+| TC06 | Balanced `(5,3,3)`: tắt/phục hồi luân phiên 2 node rồi tắt node thứ 3 | Đọc đúng `200 (v2)` với 3 node sống, lỗi khi còn 2 node | Đạt |
+| TC07 | Write-Heavy `(5,5,3)`: tắt 2 node vẫn ghi được, phục hồi mới đọc được | Ghi thành công, đọc lỗi cho tới khi node hồi phục | Đạt |
+| TC08 | Cấu hình sai `(5,2,2)` với `strict=False` | Đọc ở tập tách rời trả về dữ liệu cũ `('old', 1)` | Đạt |
+| TC09 | Truy vấn khóa chưa tồn tại | Trả về `(None, 0)` | Đạt |
+
+*Giới hạn mô phỏng:* Các bản sao là đối tượng trong bộ nhớ trên một tiến trình Python, chưa có cơ chế tự sửa bản sao cũ khi đọc (*read repair*) hoặc truyền tin qua socket giữa các máy riêng biệt.
+
+## 12. Kết luận
+
+Thực nghiệm kiểm chứng trực tiếp lý do hai bất đẳng thức của Gifford (`NR + NW > N` và `NW > N/2`) phải đi cùng nhau: chỉ cần thiếu một trong hai, hệ thống có thể đọc phải dữ liệu cũ hoặc phát sinh ghi phân nhánh. Với `N = 5`, mô hình `Read-Heavy (1, 5)` tối ưu cho đọc nhưng không chịu được lỗi ghi nào, trong khi `Balanced Majority (3, 3)` cân bằng chi phí hai chiều và chịu được tối đa 2 node hỏng đồng thời trước khi buộc phải từ chối để giữ tính nhất quán.
