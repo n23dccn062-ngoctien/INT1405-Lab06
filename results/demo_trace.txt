@@ -45,3 +45,48 @@ Rejected [0, 0, 1]: WRITE requires distinct replicas
 Rejected [-1, 1, 2]: WRITE requires replica IDs in [0, 4]
 GET tx <- read quorum [('R0', 2, 'commit-2'), ('R1', 2, 'commit-2'), ('R2', 2, 'commit-2'), ('R3', 0, None), ('R4', 0, None)] -> 'commit-2' (v2)
 After both rejected writes: value='commit-2', version=2
+
+6. Even Cluster Boundary (N=4: (4, 3, 2) vs (4, 2, 3))
+N=4, NR=3, NW=2 -> valid=False | Rule 1 OK: NR+NW = 5 > 4 (min overlap 1); Rule 2 FAIL: NW = 2 <= 2 (split-brain write risk)
+N=4, NR=2, NW=3 -> valid=True | Rule 1 OK: NR+NW = 5 > 4 (min overlap 1); Rule 2 OK: NW = 3 > 2 (min write overlap 2)
+PUT k='even-v1' (v1) -> write quorum ['R0', 'R1', 'R2']
+GET k <- read quorum [('R1', 1, 'even-v1'), ('R2', 1, 'even-v1')] -> 'even-v1' (v1)
+2/4 down, WRITE rejected: WRITE failed: need 3 alive replicas, only 2/4 available
+GET k <- read quorum [('R2', 1, 'even-v1'), ('R3', 0, None)] -> 'even-v1' (v1)
+2/4 down, READ still returns 'even-v1' (v1)
+
+7. Larger Cluster (N=7, NR=3, NW=5)
+valid=True | RW_overlap>=1, WW_overlap>=3 | RFT=4, WFT=2
+PUT cfg='v1' (v1) -> write quorum ['R0', 'R1', 'R2', 'R3', 'R4']
+PUT cfg='v2' (v2) -> write quorum ['R2', 'R3', 'R4', 'R5', 'R6']
+GET cfg <- read quorum [('R2', 2, 'v2'), ('R3', 2, 'v2'), ('R4', 2, 'v2')] -> 'v2' (v2)
+3/7 down, WRITE rejected: WRITE failed: need 5 alive replicas, only 4/7 available
+GET cfg <- read quorum [('R3', 2, 'v2'), ('R4', 2, 'v2'), ('R5', 2, 'v2')] -> 'v2' (v2)
+
+8. Write-Write Split-Brain Under (5, 4, 2) with strict=False
+valid=False | Rule 1 OK: NR+NW = 6 > 5 (min overlap 1); Rule 2 FAIL: NW = 2 <= 2.5 (split-brain write risk)
+PUT doc='branch-A' (v1) -> write quorum ['R0', 'R1']
+PUT doc='branch-B' (v1) -> write quorum ['R2', 'R3']
+Replica states: {'R0': 'v1:branch-A', 'R1': 'v1:branch-A', 'R2': 'v1:branch-B', 'R3': 'v1:branch-B', 'R4': 'empty'}
+
+9. Sequential Version Progression and Lagging Replica Recovery
+PUT item='v1' (v1) -> write quorum ['R0', 'R1', 'R2']
+PUT item='v2' (v2) -> write quorum ['R2', 'R3', 'R4']
+GET item <- read quorum [('R1', 1, 'v1'), ('R2', 2, 'v2'), ('R4', 2, 'v2')] -> 'v2' (v2)
+GET item <- read quorum [('R0', 1, 'v1'), ('R1', 1, 'v1'), ('R3', 2, 'v2')] -> 'v2' (v2)
+R0 still holds v1, quorum [R0, R1, R3] selects v2
+
+10. Missing Key Lookup and Read-All Failure (5, 5, 3)
+GET missing <- read quorum [('R0', 0, None), ('R1', 0, None), ('R2', 0, None), ('R3', 0, None), ('R4', 0, None)] -> NOT FOUND
+get('missing') -> (None, 0)
+PUT tx='ok' (v1) -> write quorum ['R1', 'R2', 'R3']
+R0 down, READ (NR=5) rejected: READ failed: need 5 alive replicas, only 4/5 available
+GET tx <- read quorum [('R0', 0, None), ('R1', 1, 'ok'), ('R2', 1, 'ok'), ('R3', 1, 'ok'), ('R4', 0, None)] -> 'ok' (v1)
+
+11. Parameter Validation Guards
+validate_quorum(5, True, 3) -> ValueError: N, NR and NW must be integers
+validate_quorum(5, 3.0, 3) -> ValueError: N, NR and NW must be integers
+validate_quorum(5, 0, 3) -> ValueError: NR and NW must be in [1, N]
+validate_quorum(5, 3, 6) -> ValueError: NR and NW must be in [1, N]
+put(..., [1, 1, 2]) -> ValueError: WRITE requires distinct replicas
+get(..., [0, 1]) -> ValueError: READ requires exactly 5 replicas, got 2

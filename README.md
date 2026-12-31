@@ -99,12 +99,12 @@ sequenceDiagram
 ```text
 INT1405-Lab06/
 ├── quorum_kv.py             # validate_quorum, ReplicaNode và QuorumKVStore
-├── demo.py                  # Kiểm tra cấu hình, đọc/ghi, ngừng replica và phiếu trùng
+├── demo.py                  # Chạy 11 kịch bản kiểm tra cấu hình, chịu lỗi và biên quorum
 ├── test_lab06.py            # 12 kiểm thử bất đẳng thức và chịu lỗi
 ├── results/
 │   ├── demo_trace.txt       # Nhật ký đầu ra của demo.py
 │   └── unit_tests.txt       # Nhật ký chạy 12 kiểm thử
-├── screenshots/             # 4 ảnh chụp kết quả trong terminal
+├── screenshots/             # 6 ảnh chụp kết quả trong terminal
 ├── .github/workflows/macos.yml
 └── README.md
 ```
@@ -148,6 +148,22 @@ cd INT1405-Lab06
 ![Một replica chỉ được tính một phiếu](screenshots/04_distinct_votes.png)
 
 Các ảnh chụp terminal hiển thị từng đoạn của [nhật ký demo](results/demo_trace.txt) và [nhật ký kiểm thử](results/unit_tests.txt).
+
+### Cụm N=4, N=7 và ghi phân nhánh (split-brain)
+
+- **Cụm chẵn `N = 4`:** `(4, 3, 2)` vi phạm Rule 2 (`2 <= 2`), còn `(4, 2, 3)` hợp lệ; khi tắt `2/4` node, lệnh ghi bị từ chối nhưng đọc vẫn trả `'even-v1' (v1)`.
+- **Cụm lớn `N = 7` với `(7, 3, 5)`:** thỏa `RW_overlap >= 1`, `WW_overlap >= 3`, chịu lỗi `RFT = 4`, `WFT = 2`; khi tắt `3/7` node thì ghi lỗi nhưng đọc vẫn trả `'v2' (v2)`.
+- **Ghi phân nhánh trên `(5, 4, 2)`, `strict=False`:** tuy thỏa Rule 1 (`4 + 2 > 5`) nhưng vi phạm Rule 2 (`2 <= 2.5`), nên hai tập ghi rời nhau `[R0, R1]` và `[R2, R3]` cùng ghi phiên bản `v1` (`'branch-A'` và `'branch-B'`).
+
+![Cụm N=4, N=7 và split-brain](screenshots/05_cluster_sizes.png)
+
+### Tiến trình phiên bản, khóa rỗng và kiểm tra đầu vào
+
+- **Tăng phiên bản và replica cũ hồi phục:** ghi `v1` vào `[R0, R1, R2]`, ghi `v2` vào `[R2, R3, R4]`; sau khi `R0` tắt rồi bật lại vẫn giữ `v1`, nhưng đọc trên `[R0, R1, R3]` vẫn chọn đúng `v2` từ `R3`.
+- **Write-Heavy `(5, 5, 3)` và khóa chưa tồn tại:** `get('missing')` trả `(None, 0)`; tắt `R0` vẫn ghi được nhưng không đủ 5 node để đọc; bật lại `R0` đọc được `'ok' (v1)`.
+- **Kiểm tra tham số:** từ chối kiểu `bool`/`float`, giá trị ngoài biên `[1, N]`, danh sách replica trùng `[1, 1, 2]` và sai số lượng `[0, 1]`.
+
+![Tiến trình phiên bản và kiểm tra tham số](screenshots/06_versions_and_guards.png)
 
 ### Kết quả unittest
 
