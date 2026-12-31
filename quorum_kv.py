@@ -27,6 +27,8 @@ class QuorumValidationResult:
 
 def validate_quorum(n, nr, nw):
     """Kiểm tra hai bất đẳng thức Gifford: NR + NW > N và NW > N/2."""
+    if any(type(value) is not int for value in (n, nr, nw)):
+        raise ValueError("N, NR and NW must be integers")
     if n < 1:
         raise ValueError("N must be >= 1")
     if not (1 <= nr <= n) or not (1 <= nw <= n):
@@ -116,6 +118,10 @@ class QuorumKVStore:
         if target_ids is not None:
             if len(target_ids) != size:
                 raise ValueError(f"{op_name} requires exactly {size} replicas, got {len(target_ids)}")
+            if any(type(i) is not int or not 0 <= i < self.n for i in target_ids):
+                raise ValueError(f"{op_name} requires replica IDs in [0, {self.n - 1}]")
+            if len(set(target_ids)) != size:
+                raise ValueError(f"{op_name} requires distinct replicas")
             chosen = [self.replicas[i] for i in target_ids]
             down = [f"R{r.node_id}" for r in chosen if not r.alive]
             if down:

@@ -77,7 +77,7 @@ sequenceDiagram
 | Kiểm tra bất đẳng thức | `quorum_kv.py` (`validate_quorum`, `QuorumValidationResult`) | Kiểm tra biên `1 <= NR, NW <= N`, đánh giá Rule 1 & Rule 2, tính `rw_overlap_min`, `ww_overlap_min`, `max_read_failures` và `max_write_failures`. |
 | Bản sao lưu trữ | `ReplicaNode` | Lưu bản ghi có phiên bản (`VersionedValue`), hỗ trợ `crash()` và `recover()` để mô phỏng mất kết nối và khôi phục node. |
 | Kho Key-Value Quorum | `QuorumKVStore` | Chọn tập `NW`/`NR` bản sao còn sống, thực thi `put()`/`get()`, cảnh báo `[STALE!]` khi chạy ở chế độ `strict=False`. |
-| Minh họa và kiểm thử | `demo.py`, `test_lab06.py` | Chạy 4 kịch bản so sánh cấu hình và 9 unit test kiểm tra mọi trường hợp biên. |
+| Minh họa và kiểm thử | `demo.py`, `test_lab06.py` | Chạy năm phần demo và kiểm tra cấu hình, giao giữa các tập phiếu, đọc/ghi khi replica gặp sự cố. |
 
 ## 5. Phân tích các cấu hình và đánh đổi (`N = 5`)
 
@@ -92,19 +92,19 @@ sequenceDiagram
 ## 6. Công nghệ sử dụng
 
 - **Python 3.10+ (thư viện chuẩn):** `dataclasses`, `unittest`.
-- **GitHub Actions:** Kiểm thử tự động trên macOS qua `.github/workflows/macos.yml`.
+- **GitHub Actions:** Chạy demo và unittest với Python 3.12 trên Ubuntu qua `.github/workflows/macos.yml`.
 
 ## 7. Cấu trúc thư mục
 
 ```text
 INT1405-Lab06/
 ├── quorum_kv.py             # validate_quorum, ReplicaNode và QuorumKVStore
-├── demo.py                  # Chạy 4 kịch bản validator và read/write/crash
-├── test_lab06.py            # 9 kiểm thử bất đẳng thức và chịu lỗi
+├── demo.py                  # Kiểm tra cấu hình, đọc/ghi, ngừng replica và phiếu trùng
+├── test_lab06.py            # 12 kiểm thử bất đẳng thức và chịu lỗi
 ├── results/
 │   ├── demo_trace.txt       # Nhật ký đầu ra của demo.py
-│   └── unit_tests.txt       # Nhật ký chạy 9 kiểm thử
-├── screenshots/             # 3 ảnh chụp màn hình nền đen chữ trắng
+│   └── unit_tests.txt       # Nhật ký chạy 12 kiểm thử
+├── screenshots/             # 4 ảnh chụp kết quả trong terminal
 ├── .github/workflows/macos.yml
 └── README.md
 ```
@@ -141,13 +141,21 @@ cd INT1405-Lab06
 
 ![Kết quả mô phỏng các kịch bản Quorum](screenshots/02_quorum_scenarios.png)
 
+### Một replica chỉ được tính một phiếu
+
+Ở cấu hình `(N, NR, NW) = (5, 5, 3)`, yêu cầu ghi vào `[0, 0, 1]` chỉ có hai replica phân biệt. Chương trình từ chối yêu cầu này và cả danh sách có ID âm trước khi cập nhật dữ liệu. Sau khi các replica hoạt động trở lại, lần đọc thu được `commit-2`, phiên bản 2. Kiểm thử còn liệt kê các tập phiếu thực tế với `N = 1..6` và đối chiếu giao nhỏ nhất với kết quả của bộ kiểm tra cho cả 91 cấu hình.
+
+![Một replica chỉ được tính một phiếu](screenshots/04_distinct_votes.png)
+
+Các ảnh chụp terminal hiển thị từng đoạn của [nhật ký demo](results/demo_trace.txt) và [nhật ký kiểm thử](results/unit_tests.txt).
+
 ### Kết quả unittest
 
 ![Kết quả kiểm thử](screenshots/03_unit_tests.png)
 
 ## 11. Kiểm thử và xử lý ngoại lệ
 
-Bộ [9 kiểm thử](test_lab06.py) đạt 100% trong `0.001s` ([log kiểm thử](results/unit_tests.txt) · [Workflow macOS](.github/workflows/macos.yml)):
+Bộ [12 kiểm thử](test_lab06.py) đã chạy thành công ([log kiểm thử](results/unit_tests.txt) · [Workflow CI](.github/workflows/macos.yml)):
 
 | Mã | Nội dung kiểm thử | Mong đợi | Trạng thái |
 |---|---|---|---|
@@ -160,8 +168,11 @@ Bộ [9 kiểm thử](test_lab06.py) đạt 100% trong `0.001s` ([log kiểm th�
 | TC07 | Write-Heavy `(5,5,3)`: tắt 2 node vẫn ghi được, phục hồi mới đọc được | Ghi thành công, đọc lỗi cho tới khi node hồi phục | Đạt |
 | TC08 | Cấu hình sai `(5,2,2)` với `strict=False` | Đọc ở tập tách rời trả về dữ liệu cũ `('old', 1)` | Đạt |
 | TC09 | Truy vấn khóa chưa tồn tại | Trả về `(None, 0)` | Đạt |
+| TC10 | Số phiếu không nguyên hoặc kiểu boolean | Từ chối cấu hình | Đạt |
+| TC11 | Danh sách đích trùng hoặc có ID sai | Từ chối cả đọc và ghi, giữ nguyên dữ liệu từng replica | Đạt |
+| TC12 | Liệt kê các tập phiếu với N từ 1 đến 6 | Giao R–W, W–W nhỏ nhất và kết luận hợp lệ khớp công thức | Đạt |
 
-*Giới hạn mô phỏng:* Các bản sao là đối tượng trong bộ nhớ trên một tiến trình Python, chưa có cơ chế tự sửa bản sao cũ khi đọc (*read repair*) hoặc truyền tin qua socket giữa các máy riêng biệt.
+*Giới hạn mô phỏng:* Các thao tác đọc/ghi chạy lần lượt; chi phí ở đây tính theo số replica phải tham gia. Các bản sao là đối tượng trong bộ nhớ trên một tiến trình Python, chưa có cơ chế tự sửa bản sao cũ khi đọc (*read repair*) hoặc truyền tin qua socket giữa các máy riêng biệt.
 
 ## 12. Kết luận
 

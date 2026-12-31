@@ -68,6 +68,20 @@ def demo():
     stale_val, stale_ver = inv.get("item", target_ids=[2, 3])
     print(f"Demonstrated stale read under (5, 2, 2): got {stale_val!r} (v{stale_ver})")
 
+    print("\n5. Each replica has one vote")
+    for targets in ([0, 0, 1], [-1, 1, 2]):
+        try:
+            wh.put("tx", "invalid", target_ids=targets)
+        except ValueError as err:
+            print(f"Rejected {targets}: {err}")
+        else:
+            raise AssertionError("Invalid quorum accepted")
+    for replica in wh.replicas:
+        replica.recover()
+    value, version = wh.get("tx")
+    assert (value, version) == ("commit-2", 2)
+    print(f"After both rejected writes: value={value!r}, version={version}")
+
 
 if __name__ == "__main__":
     demo()

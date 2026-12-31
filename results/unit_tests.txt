@@ -1,3 +1,5 @@
+test_invalid_members_never_count_or_change_data (test_lab06.QuorumInputTest.test_invalid_members_never_count_or_change_data) ... ok
+test_vote_counts_are_integers (test_lab06.QuorumInputTest.test_vote_counts_are_integers) ... ok
 test_balanced_majority_and_crash_tolerance (test_lab06.QuorumKVStoreTest.test_balanced_majority_and_crash_tolerance) ... ok
 test_invalid_quorum_causes_stale_read (test_lab06.QuorumKVStoreTest.test_invalid_quorum_causes_stale_read) ... ok
 test_missing_key_returns_none (test_lab06.QuorumKVStoreTest.test_missing_key_returns_none) ... ok
@@ -5,10 +7,11 @@ test_read_heavy_fast_reads_and_write_sensitivity (test_lab06.QuorumKVStoreTest.t
 test_strict_rejects_invalid_quorum (test_lab06.QuorumKVStoreTest.test_strict_rejects_invalid_quorum) ... ok
 test_write_heavy_tolerates_two_write_failures (test_lab06.QuorumKVStoreTest.test_write_heavy_tolerates_two_write_failures) ... ok
 test_invalid_configurations (test_lab06.QuorumValidatorTest.test_invalid_configurations) ... ok
+test_overlap_against_all_vote_sets (test_lab06.QuorumValidatorTest.test_overlap_against_all_vote_sets) ... ok
 test_parameter_bounds (test_lab06.QuorumValidatorTest.test_parameter_bounds) ... ok
 test_valid_configurations (test_lab06.QuorumValidatorTest.test_valid_configurations) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 0.001s
+Ran 12 tests in 0.005s
 
 OK

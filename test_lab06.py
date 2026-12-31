@@ -1,3 +1,4 @@
+from itertools import combinations
 import unittest
 
 from quorum_kv import QuorumError, QuorumKVStore, QuorumUnavailableError, validate_quorum
@@ -29,6 +30,19 @@ class QuorumValidatorTest(unittest.TestCase):
         self.assertFalse(r3.valid)
         self.assertTrue(r3.rule1_read_write_overlap)
         self.assertFalse(r3.rule2_write_write_overlap)
+
+    def test_overlap_against_all_vote_sets(self):
+        for n in range(1, 7):
+            sets = {k: [set(group) for group in combinations(range(n), k)]
+                    for k in range(1, n + 1)}
+            for nr, reads in sets.items():
+                for nw, writes in sets.items():
+                    with self.subTest(n=n, nr=nr, nw=nw):
+                        rw = min(len(r & w) for r in reads for w in writes)
+                        ww = min(len(a & b) for a in writes for b in writes)
+                        result = validate_quorum(n, nr, nw)
+                        self.assertEqual((result.rw_overlap_min, result.ww_overlap_min), (rw, ww))
+                        self.assertEqual(result.valid, rw > 0 and ww > 0)
 
     def test_parameter_bounds(self):
         for args in [(0, 1, 1), (5, 0, 3), (5, 6, 3), (5, 3, 0), (5, 3, 6)]:
@@ -93,3 +107,22 @@ class QuorumKVStoreTest(unittest.TestCase):
     def test_missing_key_returns_none(self):
         kv = QuorumKVStore(n=5, nr=3, nw=3, log=lambda _: None)
         self.assertEqual(kv.get("missing"), (None, 0))
+
+
+class QuorumInputTest(unittest.TestCase):
+    def test_vote_counts_are_integers(self):
+        for config in ((True, 1, 1), (5, 3.5, 3), (5, 3, False)):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                validate_quorum(*config)
+
+    def test_invalid_members_never_count_or_change_data(self):
+        store = QuorumKVStore(log=lambda _: None)
+        store.put("k", "first")
+        before = [r.store.copy() for r in store.replicas]
+        for ids in ([0, 0, 1], [-1, 1, 2], [0, 1, 5], [False, 1, 2]):
+            with self.subTest(ids=ids):
+                with self.assertRaises(ValueError):
+                    store.put("k", "second", ids)
+                with self.assertRaises(ValueError):
+                    store.get("k", ids)
+                self.assertEqual([r.store for r in store.replicas], before)
