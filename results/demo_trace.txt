@@ -1,0 +1,41 @@
+1. Gifford Quorum Inequality Validation (N = 5 Replicas)
+[VALID  ] Read-Heavy (Fast Reads)          | N=5, NR=1, NW=5 | tolerate R_fail=4, W_fail=0
+          -> Rule 1 OK: NR+NW = 6 > 5 (min overlap 1)
+          -> Rule 2 OK: NW = 5 > 2.5 (min write overlap 5)
+[VALID  ] Balanced Majority Quorum         | N=5, NR=3, NW=3 | tolerate R_fail=2, W_fail=2
+          -> Rule 1 OK: NR+NW = 6 > 5 (min overlap 1)
+          -> Rule 2 OK: NW = 3 > 2.5 (min write overlap 1)
+[VALID  ] Write-Heavy (Min Write Quorum)   | N=5, NR=5, NW=3 | tolerate R_fail=0, W_fail=2
+          -> Rule 1 OK: NR+NW = 8 > 5 (min overlap 3)
+          -> Rule 2 OK: NW = 3 > 2.5 (min write overlap 1)
+[INVALID] INVALID (No Read-Write Overlap)  | N=5, NR=2, NW=2 | tolerate R_fail=3, W_fail=3
+          -> Rule 1 FAIL: NR+NW = 4 <= 5 (stale read risk)
+          -> Rule 2 FAIL: NW = 2 <= 2.5 (split-brain write risk)
+[INVALID] INVALID (Split-Brain Write Risk) | N=5, NR=4, NW=2 | tolerate R_fail=1, W_fail=3
+          -> Rule 1 OK: NR+NW = 6 > 5 (min overlap 1)
+          -> Rule 2 FAIL: NW = 2 <= 2.5 (split-brain write risk)
+
+2. Read-Heavy Config (N=5, NR=1, NW=5)
+PUT config='v1-init' (v1) -> write quorum ['R0', 'R1', 'R2', 'R3', 'R4']
+Crashed R0 (1 replica down)
+GET config <- read quorum [('R1', 1, 'v1-init')] -> 'v1-init' (v1)
+Read from 1 replica [R1] still succeeds: 'v1-init' (v1)
+Write rejected as expected: WRITE failed: need 5 alive replicas, only 4/5 available
+
+3. Balanced Majority Config & Crash Tolerance (N=5, NR=3, NW=3)
+PUT balance=100 (v1) -> write quorum ['R0', 'R1', 'R2']
+PUT balance=250 (v2) -> write quorum ['R0', 'R1', 'R2']
+Crashed R0, R1 (2 replicas down -> within N - NR = 2 tolerance)
+GET balance <- read quorum [('R2', 2, 250), ('R3', 0, None), ('R4', 0, None)] -> 250 (v2)
+Read quorum [R2, R3, R4] overlaps write quorum at R2 -> 250 (v2)
+Crashed R2 (3 replicas down -> exceeds tolerance)
+Read rejected as expected: READ failed: need 3 alive replicas, only 2/5 available
+
+4. Write-Heavy (N=5, NR=5, NW=3) vs INVALID Config (N=5, NR=2, NW=2)
+PUT tx='commit-1' (v1) -> write quorum ['R0', 'R1', 'R2']
+Crashed R3, R4 -> Write-Heavy still accepts writes (NW=3)
+PUT tx='commit-2' (v2) -> write quorum ['R0', 'R1', 'R2']
+Strict validator blocked (5, 2, 2): Rule 1 FAIL: NR+NW = 4 <= 5 (stale read risk); Rule 2 FAIL: NW = 2 <= 2.5 (split-brain write risk)
+PUT item='new-v2' (v2) -> write quorum ['R0', 'R1']
+GET item <- read quorum [('R2', 1, 'old-v1'), ('R3', 1, 'old-v1')] -> 'old-v1' (v1) [STALE! latest is v2='new-v2']
+Demonstrated stale read under (5, 2, 2): got 'old-v1' (v1)
